@@ -12,6 +12,26 @@ struct StatusBarCommand: ParsableCommand {
     )
 }
 
+/// Values `simctl status_bar override` accepts. simctl matches them
+/// case-sensitively and exits 117 on anything else, so we normalize here.
+enum StatusBarValues {
+    static let dataNetworks = ["hide", "wifi", "3g", "4g", "lte", "lte-a", "lte+", "5g", "5g+", "5g-uwb", "5g-uc"]
+    static let batteryStates = ["charging", "charged", "discharging"]
+
+    /// simctl's --dataNetwork value for user input, or nil if simctl would
+    /// reject it. `none` is kept as an alias for simctl's `hide`.
+    static func dataNetwork(_ input: String) -> String? {
+        let v = input.lowercased()
+        if v == "none" { return "hide" }
+        return dataNetworks.contains(v) ? v : nil
+    }
+
+    static func batteryState(_ input: String) -> String? {
+        let v = input.lowercased()
+        return batteryStates.contains(v) ? v : nil
+    }
+}
+
 struct StatusBarOverride: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "override",
@@ -30,7 +50,7 @@ struct StatusBarOverride: ParsableCommand {
     @Option(name: .long, help: "Battery state (charging, charged, discharging).")
     var batteryState: String?
 
-    @Option(name: .long, help: "Network type (wifi, lte, 4g, 3g, 2g, edge, gprs, none).")
+    @Option(name: .long, help: "Network type (wifi, 3g, 4g, lte, lte-a, lte+, 5g, 5g+, 5g-uwb, 5g-uc, or none/hide).")
     var network: String?
 
     @Flag(name: .long, help: "Pretty-print JSON output.")
@@ -66,27 +86,25 @@ struct StatusBarOverride: ParsableCommand {
         }
 
         if let batteryState = batteryState {
-            let validStates = ["charging", "charged", "discharging"]
-            guard validStates.contains(batteryState.lowercased()) else {
+            guard let state = StatusBarValues.batteryState(batteryState) else {
                 Output.error(
                     code: "INVALID_ARGUMENT",
-                    message: "Battery state must be one of: \(validStates.joined(separator: ", ")).",
+                    message: "Battery state must be one of: \(StatusBarValues.batteryStates.joined(separator: ", ")).",
                     suggestion: "Provide a value like --battery-state charging"
                 )
             }
-            args += ["--batteryState", batteryState]
+            args += ["--batteryState", state]
         }
 
         if let network = network {
-            let validNetworks = ["wifi", "lte", "4g", "3g", "2g", "edge", "gprs", "none"]
-            guard validNetworks.contains(network.lowercased()) else {
+            guard let dataNetwork = StatusBarValues.dataNetwork(network) else {
                 Output.error(
                     code: "INVALID_ARGUMENT",
-                    message: "Network must be one of: \(validNetworks.joined(separator: ", ")).",
+                    message: "Network must be one of: \((StatusBarValues.dataNetworks + ["none"]).joined(separator: ", ")).",
                     suggestion: "Provide a value like --network wifi"
                 )
             }
-            args += ["--dataNetwork", network]
+            args += ["--dataNetwork", dataNetwork]
         }
 
         let result = xcrun(args)
