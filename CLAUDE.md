@@ -109,3 +109,15 @@ When implementing Phase 2 (UI interaction), the approach is:
 - Alternative: use an XCUITest helper app bundled with iosdevctl
 
 The `UICommands.swift` stubs are already in place — just replace the `Output.error(NOT_IMPLEMENTED...)` calls with real implementations.
+
+## Ship
+
+- **Contributors:** solo. **Public repo** — PR/commit text is public; secret-scan before pushing.
+- **CI on PRs:** `ci.yml` on `macos-latest` (hosted; free for public repos).
+- **Local tests:** `swift test` (64/64 green as of 2026-11-04).
+- **Merge:** `gh pr merge --merge` (TODO: confirm method). merge = production: no (no release automation; tag `v0.1.0` only). Push only at Petr's request (memory: merges so far were "at Petr's request").
+- **After merge:** `swift build -c release`; install = `cp .build/release/iosdevctl /usr/local/bin/iosdevctl` — TODO Petr: not on PATH today; is local install wanted?
+- **Smoke test:** run the changed command against a booted simulator and show its JSON output (e.g. `iosdevctl device list`, `iosdevctl ui tree`).
+- **Production:** a tagged GitHub release / Homebrew (README: "coming soon") — explicit go; not set up.
+- **Cleanup:** 8+ old gardener branches await Petr's explicit yes — list, don't delete.
+- **Status file:** CLAUDE.md phase table (no docs/status.md).

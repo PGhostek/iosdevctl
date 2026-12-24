@@ -53,13 +53,15 @@ func captureProcessOutput(executable: String, arguments: [String]) throws -> Pro
     return ProcessOutput(stdout: stdoutData, stderr: stderrData, exitCode: process.terminationStatus)
 }
 
-func runCommand(_ args: [String]) -> ShellResult {
+/// `trimNewlines` strips surrounding newlines from stdout/stderr — right for
+/// simctl status output, wrong when stdout IS the data (e.g. `pbpaste`).
+func runCommand(_ args: [String], trimNewlines: Bool = true) -> ShellResult {
     do {
         let output = try captureProcessOutput(executable: "/usr/bin/env", arguments: args)
         let stdout = String(data: output.stdout, encoding: .utf8) ?? ""
         let stderr = String(data: output.stderr, encoding: .utf8) ?? ""
         return ShellResult(
-            stdout: stdout.trimmingCharacters(in: .newlines),
+            stdout: trimNewlines ? stdout.trimmingCharacters(in: .newlines) : stdout,
             stderr: stderr.trimmingCharacters(in: .newlines),
             exitCode: output.exitCode
         )
@@ -69,6 +71,6 @@ func runCommand(_ args: [String]) -> ShellResult {
 }
 
 @discardableResult
-func xcrun(_ args: [String]) -> ShellResult {
-    return runCommand(["xcrun", "simctl"] + args)
+func xcrun(_ args: [String], trimNewlines: Bool = true) -> ShellResult {
+    return runCommand(["xcrun", "simctl"] + args, trimNewlines: trimNewlines)
 }
