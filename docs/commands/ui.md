@@ -115,7 +115,7 @@ iosdevctl ui type <text> [--device <udid-or-name>] [--pretty]
 ### Notes
 
 - The text field must already be focused (tap on it first with `ui tap`).
-- Supports printable ASCII. Non-ASCII characters are silently skipped.
+- Supports printable ASCII, including capitals and symbols. Other characters are left out and listed in `skipped` in the output.
 
 ### Example
 

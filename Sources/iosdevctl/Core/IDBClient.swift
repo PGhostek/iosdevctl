@@ -146,7 +146,7 @@ final class IDBClient {
 
     // MARK: - HID event builders
 
-    private func makePressEvent(action: Idb_HIDEvent.HIDPressAction, direction: HIDDirection) -> Idb_HIDEvent {
+    private static func makePressEvent(action: Idb_HIDEvent.HIDPressAction, direction: HIDDirection) -> Idb_HIDEvent {
         var press = Idb_HIDEvent.HIDPress()
         press.action = action
         press.direction = direction
@@ -169,7 +169,7 @@ final class IDBClient {
         return action
     }
 
-    private func keyAction(keycode: UInt64) -> Idb_HIDEvent.HIDPressAction {
+    private static func keyAction(keycode: UInt64) -> Idb_HIDEvent.HIDPressAction {
         var key = Idb_HIDEvent.HIDKey()
         key.keycode = keycode
 
@@ -204,8 +204,8 @@ final class IDBClient {
         IDBClient.activateSimulator()
         let action = touchAction(x: x, y: y)
         let events = [
-            makePressEvent(action: action, direction: .down),
-            makePressEvent(action: action, direction: .up)
+            IDBClient.makePressEvent(action: action, direction: .down),
+            IDBClient.makePressEvent(action: action, direction: .up)
         ]
         try sendEvents(events)
     }
@@ -213,8 +213,8 @@ final class IDBClient {
     func longPress(x: Double, y: Double, duration: Double) throws {
         IDBClient.activateSimulator()
         let action = touchAction(x: x, y: y)
-        let down = makePressEvent(action: action, direction: .down)
-        let up   = makePressEvent(action: action, direction: .up)
+        let down = IDBClient.makePressEvent(action: action, direction: .down)
+        let up   = IDBClient.makePressEvent(action: action, direction: .up)
 
         let call = client.hid()
         _ = try call.sendMessage(down).wait()
@@ -243,24 +243,40 @@ final class IDBClient {
 
     func type(_ text: String) throws {
         IDBClient.activateSimulator()
-        var events: [Idb_HIDEvent] = []
-        for char in text {
-            if let keycode = iOSKeycode(for: char) {
-                let action = keyAction(keycode: keycode)
-                events.append(makePressEvent(action: action, direction: .down))
-                events.append(makePressEvent(action: action, direction: .up))
-            }
-        }
+        let events = IDBClient.typingEvents(for: text)
         guard !events.isEmpty else { return }
         try sendEvents(events)
     }
 
+    /// Key presses for `text`. Capitals and symbols such as `@` share a key with another
+    /// character, so they need Shift held around the press. Internal for unit tests.
+    static func typingEvents(for text: String) -> [Idb_HIDEvent] {
+        let shift = keyAction(keycode: 0xE1) // Left Shift
+        return text.flatMap { char -> [Idb_HIDEvent] in
+            guard let keycode = iOSKeycode(for: char) else { return [] }
+            let key = keyAction(keycode: keycode)
+            let press = [makePressEvent(action: key, direction: .down), makePressEvent(action: key, direction: .up)]
+            guard needsShift(char) else { return press }
+            return [makePressEvent(action: shift, direction: .down)] + press
+                + [makePressEvent(action: shift, direction: .up)]
+        }
+    }
+
+    /// Characters the keyboard has no key for; typing leaves them out.
+    static func untypeable(in text: String) -> String {
+        text.filter { iOSKeycode(for: $0) == nil }
+    }
+
+    private static func needsShift(_ char: Character) -> Bool {
+        ("A"..."Z").contains(char) || "!@#$%^&*()_+{}|:\"~<>?".contains(char)
+    }
+
     func pressKey(keycode: UInt64) throws {
         IDBClient.activateSimulator()
-        let action = keyAction(keycode: keycode)
+        let action = IDBClient.keyAction(keycode: keycode)
         let events = [
-            makePressEvent(action: action, direction: .down),
-            makePressEvent(action: action, direction: .up)
+            IDBClient.makePressEvent(action: action, direction: .down),
+            IDBClient.makePressEvent(action: action, direction: .up)
         ]
         try sendEvents(events)
     }
@@ -269,8 +285,8 @@ final class IDBClient {
         IDBClient.activateSimulator()
         let action = buttonAction(buttonType)
         let events = [
-            makePressEvent(action: action, direction: .down),
-            makePressEvent(action: action, direction: .up)
+            IDBClient.makePressEvent(action: action, direction: .down),
+            IDBClient.makePressEvent(action: action, direction: .up)
         ]
         try sendEvents(events)
     }
@@ -290,7 +306,7 @@ final class IDBClient {
 
     // MARK: - iOS USB HID keycode table (USB HID Usage Table page 0x07)
 
-    private func iOSKeycode(for char: Character) -> UInt64? {
+    private static func iOSKeycode(for char: Character) -> UInt64? {
         switch char {
         case "a", "A": return 0x04
         case "b", "B": return 0x05
