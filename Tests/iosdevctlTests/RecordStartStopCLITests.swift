@@ -45,7 +45,7 @@ final class RecordStartStopCLITests: XCTestCase {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
-    private func run(_ args: [String]) throws -> [String: Any] {
+    private func launch(_ args: [String]) throws -> (Process, Pipe) {
         let p = Process()
         let out = Pipe()
         p.executableURL = URL(fileURLWithPath: iosdevctlBinaryPath)
@@ -54,6 +54,11 @@ final class RecordStartStopCLITests: XCTestCase {
             .merging(["PATH": tempDir.path + ":/usr/bin:/bin"]) { $1 }
         p.standardOutput = out
         try p.run()
+        return (p, out)
+    }
+
+    private func run(_ args: [String]) throws -> [String: Any] {
+        let (p, out) = try launch(args)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -74,6 +79,29 @@ final class RecordStartStopCLITests: XCTestCase {
 
         XCTAssertEqual(result["code"] as? String, "RECORD_FAILED", "got \(result)")
         XCTAssertTrue((result["message"] as? String ?? "").contains("Cannot write to"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: stateFiles[0]))
+        for f in stateFiles {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: f), "a failed start must leave no \(f) behind")
+        }
+    }
+
+    func test_secondStart_whileTheFirstIsStillStarting_isRefused() throws {
+        let (first, _) = try launch(["device", "record", "start", "--output", video])
+        Thread.sleep(forTimeInterval: 0.6)
+
+        let second = try run(["device", "record", "start", "--output", tempDir.path + "/second.mp4"])
+
+        XCTAssertEqual(second["code"] as? String, "RECORDING_ALREADY_IN_PROGRESS", "got \(second)")
+        first.waitUntilExit()
+        XCTAssertEqual(try run(["device", "record", "stop"])["path"] as? String, video)
+    }
+
+    func test_recordingOfAnInterruptedStart_canStillBeStopped() throws {
+        let (start, _) = try launch(["device", "record", "start", "--output", video])
+        Thread.sleep(forTimeInterval: 0.6)
+        kill(start.processIdentifier, SIGKILL)
+        start.waitUntilExit()
+
+        XCTAssertEqual(try run(["device", "record", "stop"])["path"] as? String, video)
+        XCTAssertEqual(try String(contentsOfFile: video, encoding: .utf8), "complete video")
     }
 }

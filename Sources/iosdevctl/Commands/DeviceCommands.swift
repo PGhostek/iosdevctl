@@ -245,11 +245,17 @@ struct DeviceRecordStart: ParsableCommand {
             )
         }
 
+        // Saved before the check below, so a second start is refused and stop works meanwhile.
+        let pid = process.processIdentifier
+        RecordingRegistry.writePid(pid)
+        RecordingRegistry.writePath(output)
+
         // simctl exits right away when it can't record (unwritable path, screen gone).
         let failed = waitUntil(timeout: 1.5) { !process.isRunning }
         let stderr = (try? String(contentsOfFile: errorLog, encoding: .utf8)) ?? ""
         try? FileManager.default.removeItem(atPath: errorLog)
         if failed {
+            if RecordingRegistry.readPid() == pid { RecordingRegistry.clear() }
             let reason = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             Output.error(
                 code: "RECORD_FAILED",
@@ -257,10 +263,6 @@ struct DeviceRecordStart: ParsableCommand {
                 suggestion: "Ensure the simulator is booted and the output path is writable."
             )
         }
-
-        let pid = process.processIdentifier
-        RecordingRegistry.writePid(pid)
-        RecordingRegistry.writePath(output)
 
         let payload: [String: Any] = [
             "status": "ok",
