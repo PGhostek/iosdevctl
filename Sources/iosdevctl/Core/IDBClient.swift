@@ -15,8 +15,8 @@ enum IDBError: Error {
 /// Manages an `idb_companion` process and sends HID events via gRPC.
 final class IDBClient {
 
-    private static let companionPath = "/opt/homebrew/bin/idb_companion"
-    private static let grpcPort = 10882
+    /// Injectable so tests can run a fake companion.
+    static var companionPath = "/opt/homebrew/bin/idb_companion"
     private static let host = "localhost"
 
     private let udid: String
@@ -32,10 +32,10 @@ final class IDBClient {
         self.group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
 
         // Ensure companion is running for this UDID.
-        try IDBClient.ensureCompanion(udid: udid)
+        let port = try IDBClient.ensureCompanion(udid: udid)
 
         let channel = try GRPCChannelPool.with(
-            target: .host(IDBClient.host, port: IDBClient.grpcPort),
+            target: .host(IDBClient.host, port: port),
             transportSecurity: .plaintext,
             eventLoopGroup: group
         )
@@ -50,7 +50,17 @@ final class IDBClient {
 
     // MARK: - Companion lifecycle
 
-    private static func isCompanionRunning() -> Bool {
+    /// Each simulator gets its own companion on its own port. With one shared port,
+    /// two agents driving two simulators kept replacing each other's companion, and a
+    /// tap could go out after the port had already been handed to the other simulator.
+    /// FNV-1a, because Swift's `Hasher` is seeded differently in every process.
+    static func grpcPort(for udid: String) -> Int {
+        var hash: UInt32 = 2_166_136_261
+        for byte in udid.uppercased().utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
+        return 20_000 + Int(hash % 20_000)
+    }
+
+    private static func isListening(on grpcPort: Int) -> Bool {
         let sock = socket(AF_INET, SOCK_STREAM, 0)
         guard sock >= 0 else { return false }
         defer { close(sock) }
@@ -72,37 +82,36 @@ final class IDBClient {
         return result == 0
     }
 
-    private static func runningCompanionUDID() -> String? {
+    /// PIDs of companions started for exactly this simulator and port. Companions
+    /// belonging to other simulators or other tools (idb itself) are never matched.
+    private static func companionPIDs(udid: String?, port: Int) -> [String] {
         let result = runCommand(["pgrep", "-fl", "idb_companion"])
-        guard result.succeeded else { return nil }
-        let line = result.stdout
-        guard line.contains("--udid") else { return nil }
-        let parts = line.components(separatedBy: " ")
-        for (i, part) in parts.enumerated() {
-            if part == "--udid", i + 1 < parts.count {
-                return parts[i + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard result.succeeded else { return [] }
+        return result.stdout.components(separatedBy: "\n").compactMap { line in
+            let parts = line.components(separatedBy: " ")
+            func has(_ flag: String, _ value: String) -> Bool {
+                zip(parts, parts.dropFirst()).contains { $0 == flag && $1 == value }
             }
+            guard has("--grpc-port", "\(port)"), udid.map({ has("--udid", $0) }) ?? true else { return nil }
+            return parts.first
         }
-        return nil
     }
 
-    private static func killExistingCompanion() {
-        _ = runCommand(["pkill", "-f", "idb_companion"])
-        Thread.sleep(forTimeInterval: 0.5)
-    }
-
-    private static func ensureCompanion(udid: String) throws {
-        if isCompanionRunning() {
-            let running = runningCompanionUDID()
-            if running == udid {
-                return
-            }
-            killExistingCompanion()
+    /// Returns the port of a companion that serves this simulator, starting one if needed.
+    static func ensureCompanion(udid: String) throws -> Int {
+        let port = grpcPort(for: udid)
+        if isListening(on: port) {
+            if !companionPIDs(udid: udid, port: port).isEmpty { return port }
+            // Two UDIDs hashed to the same port: replace that one companion only.
+            let others = companionPIDs(udid: nil, port: port)
+            guard !others.isEmpty else { throw IDBError.companionUnavailable }
+            _ = runCommand(["kill"] + others)
+            Thread.sleep(forTimeInterval: 0.5)
         }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: companionPath)
-        process.arguments = ["--udid", udid, "--grpc-port", "\(grpcPort)"]
+        process.arguments = ["--udid", udid, "--grpc-port", "\(port)"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         if let shimDev = XcodeShim.companionDeveloperDir() {
@@ -121,7 +130,7 @@ final class IDBClient {
         var ready = false
         while Date() < deadline {
             Thread.sleep(forTimeInterval: 0.2)
-            if isCompanionRunning() {
+            if isListening(on: port) {
                 ready = true
                 break
             }
@@ -131,6 +140,7 @@ final class IDBClient {
             process.terminate()
             throw IDBError.companionUnavailable
         }
+        return port
     }
 
     // MARK: - Simulator focus
