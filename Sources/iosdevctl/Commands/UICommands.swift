@@ -217,14 +217,20 @@ struct UIType: ParsableCommand {
             }
         }
 
-        Output.success([
+        var payload: [String: Any] = [
             "status": "ok",
             "message": paste ? "Text pasted." : "Text typed.",
             "text": text,
             "method": paste ? "paste" : "hid",
             "device": sim.name,
             "udid": sim.udid
-        ] as [String: Any], pretty: pretty)
+        ]
+        let skipped = paste ? "" : IDBClient.untypeable(in: text)
+        if !skipped.isEmpty {
+            payload["message"] = "Text typed without characters that have no key: \(skipped)"
+            payload["skipped"] = skipped
+        }
+        Output.success(payload, pretty: pretty)
     }
 }
 
