@@ -227,10 +227,13 @@ struct DeviceRecordStart: ParsableCommand {
 
         // Launch xcrun simctl io <udid> recordVideo <path> as a background process
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        process.arguments = ["simctl", "io", sim.udid, "recordVideo", "--force", output]
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["xcrun", "simctl", "io", sim.udid, "recordVideo", "--force", output]
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        // A file, not a pipe: the recording outlives this command.
+        let errorLog = NSTemporaryDirectory() + "iosdevctl-recording-\(UUID().uuidString).log"
+        FileManager.default.createFile(atPath: errorLog, contents: nil)
+        process.standardError = FileHandle(forWritingAtPath: errorLog) ?? FileHandle.nullDevice
 
         do {
             try process.run()
@@ -242,9 +245,24 @@ struct DeviceRecordStart: ParsableCommand {
             )
         }
 
+        // Saved before the check below, so a second start is refused and stop works meanwhile.
         let pid = process.processIdentifier
         RecordingRegistry.writePid(pid)
         RecordingRegistry.writePath(output)
+
+        // simctl exits right away when it can't record (unwritable path, screen gone).
+        let failed = waitUntil(timeout: 1.5) { !process.isRunning }
+        let stderr = (try? String(contentsOfFile: errorLog, encoding: .utf8)) ?? ""
+        try? FileManager.default.removeItem(atPath: errorLog)
+        if failed {
+            if RecordingRegistry.readPid() == pid { RecordingRegistry.clear() }
+            let reason = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            Output.error(
+                code: "RECORD_FAILED",
+                message: reason.isEmpty ? "simctl stopped recording immediately." : reason,
+                suggestion: "Ensure the simulator is booted and the output path is writable."
+            )
+        }
 
         let payload: [String: Any] = [
             "status": "ok",
@@ -293,8 +311,17 @@ struct DeviceRecordStop: ParsableCommand {
             )
         }
 
-        // Wait briefly for simctl to finalize the file
-        Thread.sleep(forTimeInterval: 0.5)
+        // The video is playable only once simctl has finished writing it and exited.
+        let finished = waitUntil(timeout: 60) {
+            !RecordingRegistry.isLiveRecording(commandLine: RecordingRegistry.commandLineForPid(pid))
+        }
+        if !finished {
+            Output.error(
+                code: "STOP_FAILED",
+                message: "The recording (PID \(pid)) is still being written after 60 seconds.",
+                suggestion: "Wait for the process to exit before opening \(savedPath ?? "the video")."
+            )
+        }
 
         var payload: [String: Any] = [
             "status": "ok",
@@ -310,6 +337,16 @@ struct DeviceRecordStop: ParsableCommand {
         }
         Output.success(payload, pretty: pretty)
     }
+}
+
+/// Polls until `condition` holds; false if it still doesn't after `timeout` seconds.
+private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+        if Date() >= deadline { return false }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    return true
 }
 
 // MARK: - Recording registry

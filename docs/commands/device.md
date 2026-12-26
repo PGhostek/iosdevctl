@@ -231,6 +231,7 @@ iosdevctl device record start --output <path> [--device <udid-or-name>] [--prett
 - The recording PID is saved to `/tmp/iosdevctl-recording.pid` for use by `record stop`.
 - The PID file is validated against the running process before it is believed: if the recording died without a `record stop` (interrupted run, simulator shut down), the stale file is cleared and a new recording starts normally rather than reporting `RECORDING_ALREADY_IN_PROGRESS` forever.
 - Only one recording can be active at a time.
+- If `simctl` gives up right after starting (for example an unwritable output path), the command fails with `RECORD_FAILED` and simctl's own message.
 - The simulator must be **booted**.
 
 ---
@@ -274,5 +275,5 @@ iosdevctl device record stop
 
 ### Notes
 
-- Sends `SIGINT` to the recording process to allow the video to be properly finalized before the process exits.
+- Sends `SIGINT` to the recording process and waits until the process has finished writing the video (up to 60 s), so the file is complete when the command returns.
 - Errors if no recording is in progress. A stale PID file counts as "no recording": the PID is checked to still be the simctl recording before any signal is sent, so a PID macOS has recycled onto an unrelated process is never signalled.
